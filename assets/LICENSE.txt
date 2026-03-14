@@ -1,0 +1,11 @@
+Public Domain Dedication (CC0 1.0 Universal)
+
+The following files are original pixel-art assets created for this project and dedicated to the public domain under CC0 1.0:
+- tile_grass.ppm
+- apple.ppm
+- snake_head.ppm
+- snake_body.ppm
+
+You can copy, modify, distribute, and use these files, including for commercial purposes, without asking permission.
+
+Reference: https://creativecommons.org/publicdomain/zero/1.0/
