@@ -2,6 +2,7 @@ import json
 import random
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pygame
@@ -30,6 +31,7 @@ class Stats:
     best_score: int = 0
     total_score: int = 0
     longest_length: int = 3
+    score_list: list[dict[str, object]] | None = None
 
     @property
     def average_score(self) -> float:
@@ -37,11 +39,24 @@ class Stats:
             return 0.0
         return self.total_score / self.games_played
 
-    def record_game(self, score: int, length: int) -> None:
+    @property
+    def recent_scores(self) -> list[dict[str, object]]:
+        return self.score_list or []
+
+    def record_game(self, score: int, length: int, reason: str) -> None:
         self.games_played += 1
         self.total_score += score
         self.best_score = max(self.best_score, score)
         self.longest_length = max(self.longest_length, length)
+        entry = {
+            "score": score,
+            "length": length,
+            "reason": reason,
+            "played_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        history = self.recent_scores
+        history.insert(0, entry)
+        self.score_list = history[:15]
 
 
 def load_stats() -> Stats:
@@ -49,6 +64,8 @@ def load_stats() -> Stats:
         return Stats()
     with STATS_FILE.open("r", encoding="utf-8") as fh:
         data = json.load(fh)
+    if "score_list" in data and not isinstance(data["score_list"], list):
+        data["score_list"] = []
     return Stats(**data)
 
 
@@ -84,10 +101,14 @@ class SnakeGame:
         self.body_sprite = load_scaled_asset("snake_body.ppm")
 
         self.stats = load_stats()
+        self.language = "ru"
         self.state = "menu"
         self.move_delay_ms = 120
         self.last_move = 0
+        self.menu_index = 0
+        self.settings_index = 0
         self.reset()
+        self._sync_menu()
 
     def reset(self) -> None:
         self.snake = [(GRID_WIDTH // 2 - i, GRID_HEIGHT // 2) for i in range(3)]
@@ -120,15 +141,36 @@ class SnakeGame:
 
     def handle_key(self, key: int) -> None:
         if self.state == "menu":
-            if key in (pygame.K_RETURN, pygame.K_SPACE):
-                self.reset()
-                self.state = "playing"
-            elif key == pygame.K_s:
-                self.state = "stats"
+            if key in (pygame.K_UP, pygame.K_w):
+                self.menu_index = (self.menu_index - 1) % len(self.menu_actions)
+            elif key in (pygame.K_DOWN, pygame.K_s):
+                self.menu_index = (self.menu_index + 1) % len(self.menu_actions)
+            elif key in (pygame.K_RETURN, pygame.K_SPACE):
+                self.trigger_menu_action()
             return
 
         if self.state == "stats":
             if key in (pygame.K_BACKSPACE, pygame.K_m, pygame.K_RETURN):
+                self.state = "menu"
+            return
+        if self.state == "score_list":
+            if key in (pygame.K_BACKSPACE, pygame.K_m, pygame.K_RETURN):
+                self.state = "menu"
+            return
+        if self.state == "settings":
+            if key in (pygame.K_UP, pygame.K_w):
+                self.settings_index = (self.settings_index - 1) % 2
+            elif key in (pygame.K_DOWN, pygame.K_s):
+                self.settings_index = (self.settings_index + 1) % 2
+            elif key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                if self.settings_index == 0:
+                    self.toggle_language()
+            elif key in (pygame.K_RETURN, pygame.K_SPACE):
+                if self.settings_index == 0:
+                    self.toggle_language()
+                else:
+                    self.state = "menu"
+            elif key in (pygame.K_BACKSPACE, pygame.K_m):
                 self.state = "menu"
             return
 
@@ -155,6 +197,100 @@ class SnakeGame:
                 new_dir = mapping[key]
                 if (new_dir[0] * -1, new_dir[1] * -1) != self.direction:
                     self.next_direction = new_dir
+            elif key == pygame.K_l:
+                self.toggle_language()
+
+    def _sync_menu(self) -> None:
+        self.menu_actions = [
+            ("start", self.start_game),
+            ("scores", self.open_score_list),
+            ("stats", self.open_stats),
+            ("settings", self.open_settings),
+            ("exit", self.quit_game),
+        ]
+
+    def tr(self, key: str) -> str:
+        strings = {
+            "ru": {
+                "title": "Змейка",
+                "subtitle": "Улучшенное меню и таблица результатов",
+                "menu_start": "Начать игру",
+                "menu_scores": "Список результатов",
+                "menu_stats": "Общая статистика",
+                "menu_settings": "Настройки",
+                "menu_exit": "Выход",
+                "menu_help": "↑↓/W,S — выбор   Enter/Space — подтвердить",
+                "settings_title": "Настройки",
+                "language": "Язык",
+                "back": "Назад",
+                "settings_help": "←→/A,D или Enter — сменить",
+                "stats_title": "Статистика",
+                "scores_title": "Список результатов",
+                "no_scores": "Пока нет завершенных игр",
+                "hud_score": "Очки",
+                "hud_best": "Рекорд",
+                "hud_help": "WASD/Стрелки: движение, L: язык, ESC: выход",
+                "crash_wall": "Вы врезались в стену",
+                "crash_self": "Вы укусили себя",
+                "game_over": "Игра окончена",
+                "your_score": "Ваш счет",
+                "overlay_hint": "R/Enter — заново, M — меню",
+                "return_hint": "Backspace / M / Enter — назад в меню",
+            },
+            "en": {
+                "title": "Snake",
+                "subtitle": "Extended menu and score list",
+                "menu_start": "Start game",
+                "menu_scores": "Score list",
+                "menu_stats": "Overall stats",
+                "menu_settings": "Settings",
+                "menu_exit": "Exit",
+                "menu_help": "↑↓/W,S — select   Enter/Space — confirm",
+                "settings_title": "Settings",
+                "language": "Language",
+                "back": "Back",
+                "settings_help": "←→/A,D or Enter — change",
+                "stats_title": "Statistics",
+                "scores_title": "Score list",
+                "no_scores": "No finished games yet",
+                "hud_score": "Score",
+                "hud_best": "Best",
+                "hud_help": "WASD/Arrows: move, L: language, ESC: quit",
+                "crash_wall": "You hit a wall",
+                "crash_self": "You bit yourself",
+                "game_over": "Game over",
+                "your_score": "Your score",
+                "overlay_hint": "R/Enter — restart, M — menu",
+                "return_hint": "Backspace / M / Enter — back to menu",
+            },
+        }
+        return strings[self.language][key]
+
+    def start_game(self) -> None:
+        self.reset()
+        self.state = "playing"
+
+    def open_stats(self) -> None:
+        self.state = "stats"
+
+    def open_score_list(self) -> None:
+        self.state = "score_list"
+
+    def open_settings(self) -> None:
+        self.state = "settings"
+        self.settings_index = 0
+
+    def quit_game(self) -> None:
+        save_stats(self.stats)
+        pygame.quit()
+        sys.exit(0)
+
+    def trigger_menu_action(self) -> None:
+        _, action = self.menu_actions[self.menu_index]
+        action()
+
+    def toggle_language(self) -> None:
+        self.language = "en" if self.language == "ru" else "ru"
 
     def update(self) -> None:
         if self.state != "playing":
@@ -170,10 +306,10 @@ class SnakeGame:
         new_head = (head_x + dx, head_y + dy)
 
         if not (0 <= new_head[0] < GRID_WIDTH and 0 <= new_head[1] < GRID_HEIGHT):
-            self.end_game("Вы врезались в стену")
+            self.end_game(self.tr("crash_wall"))
             return
         if new_head in self.snake:
-            self.end_game("Вы укусили себя")
+            self.end_game(self.tr("crash_self"))
             return
 
         self.snake.insert(0, new_head)
@@ -186,7 +322,7 @@ class SnakeGame:
 
     def end_game(self, reason: str) -> None:
         self.game_over_reason = reason
-        self.stats.record_game(self.score, len(self.snake))
+        self.stats.record_game(self.score, len(self.snake), reason)
         save_stats(self.stats)
         self.move_delay_ms = 120
         self.state = "game_over"
@@ -200,6 +336,10 @@ class SnakeGame:
             self.draw_menu()
         elif self.state == "stats":
             self.draw_stats()
+        elif self.state == "score_list":
+            self.draw_score_list()
+        elif self.state == "settings":
+            self.draw_settings()
 
         if self.state == "game_over":
             self.draw_game_over_overlay()
@@ -219,35 +359,43 @@ class SnakeGame:
     def draw_hud(self) -> None:
         y0 = GRID_HEIGHT * GRID_SIZE
         pygame.draw.rect(self.screen, PANEL_COLOR, (0, y0, SCREEN_WIDTH, HUD_HEIGHT))
-        score_text = self.mid_font.render(f"Очки: {self.score}", True, TEXT_COLOR)
-        best_text = self.mid_font.render(f"Рекорд: {self.stats.best_score}", True, TEXT_COLOR)
-        help_text = self.small_font.render("WASD/Стрелки: движение, ESC: выход", True, (188, 197, 216))
+        score_text = self.mid_font.render(f"{self.tr('hud_score')}: {self.score}", True, TEXT_COLOR)
+        best_text = self.mid_font.render(f"{self.tr('hud_best')}: {self.stats.best_score}", True, TEXT_COLOR)
+        help_text = self.small_font.render(self.tr("hud_help"), True, (188, 197, 216))
         self.screen.blit(score_text, (20, y0 + 18))
         self.screen.blit(best_text, (220, y0 + 18))
         self.screen.blit(help_text, (20, y0 + 52))
 
     def draw_menu(self) -> None:
-        title = self.big_font.render("Змейка", True, ACCENT)
-        subtitle = self.small_font.render("Версия с ассетами общественного пользования", True, TEXT_COLOR)
-        start = self.mid_font.render("Enter / Space — начать", True, TEXT_COLOR)
-        stats = self.mid_font.render("S — статистика", True, TEXT_COLOR)
-        exit_msg = self.mid_font.render("ESC — выход", True, TEXT_COLOR)
+        title = self.big_font.render(self.tr("title"), True, ACCENT)
+        subtitle = self.small_font.render(self.tr("subtitle"), True, TEXT_COLOR)
+        menu_labels = [
+            self.tr("menu_start"),
+            self.tr("menu_scores"),
+            self.tr("menu_stats"),
+            self.tr("menu_settings"),
+            self.tr("menu_exit"),
+        ]
+        help_text = self.small_font.render(self.tr("menu_help"), True, (188, 197, 216))
 
         self.screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 180)))
         self.screen.blit(subtitle, subtitle.get_rect(center=(SCREEN_WIDTH // 2, 240)))
-        self.screen.blit(start, start.get_rect(center=(SCREEN_WIDTH // 2, 340)))
-        self.screen.blit(stats, stats.get_rect(center=(SCREEN_WIDTH // 2, 390)))
-        self.screen.blit(exit_msg, exit_msg.get_rect(center=(SCREEN_WIDTH // 2, 440)))
+        for idx, item in enumerate(menu_labels):
+            color = ACCENT if idx == self.menu_index else TEXT_COLOR
+            prefix = "▶ " if idx == self.menu_index else "  "
+            text = self.mid_font.render(prefix + item, True, color)
+            self.screen.blit(text, text.get_rect(center=(SCREEN_WIDTH // 2, 330 + idx * 52)))
+        self.screen.blit(help_text, help_text.get_rect(center=(SCREEN_WIDTH // 2, 600)))
 
     def draw_stats(self) -> None:
-        title = self.big_font.render("Статистика", True, ACCENT)
+        title = self.big_font.render(self.tr("stats_title"), True, ACCENT)
         lines = [
-            f"Игр сыграно: {self.stats.games_played}",
-            f"Лучший счет: {self.stats.best_score}",
-            f"Средний счет: {self.stats.average_score:.1f}",
-            f"Максимальная длина змейки: {self.stats.longest_length}",
+            f"Games played: {self.stats.games_played}" if self.language == "en" else f"Игр сыграно: {self.stats.games_played}",
+            f"Best score: {self.stats.best_score}" if self.language == "en" else f"Лучший счет: {self.stats.best_score}",
+            f"Average score: {self.stats.average_score:.1f}" if self.language == "en" else f"Средний счет: {self.stats.average_score:.1f}",
+            f"Max snake length: {self.stats.longest_length}" if self.language == "en" else f"Максимальная длина змейки: {self.stats.longest_length}",
             "",
-            "Backspace / M / Enter — назад в меню",
+            self.tr("return_hint"),
         ]
         self.screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 140)))
         for i, line in enumerate(lines):
@@ -255,15 +403,47 @@ class SnakeGame:
             text = self.mid_font.render(line, True, color)
             self.screen.blit(text, text.get_rect(center=(SCREEN_WIDTH // 2, 240 + i * 52)))
 
+    def draw_score_list(self) -> None:
+        title = self.big_font.render(self.tr("scores_title"), True, ACCENT)
+        self.screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 96)))
+        scores = self.stats.recent_scores
+        if not scores:
+            no_scores = self.mid_font.render(self.tr("no_scores"), True, TEXT_COLOR)
+            self.screen.blit(no_scores, no_scores.get_rect(center=(SCREEN_WIDTH // 2, 300)))
+        else:
+            for idx, entry in enumerate(scores[:10], start=1):
+                date_short = str(entry["played_at"])[0:19].replace("T", " ")
+                line = f"{idx:02}. {entry['score']:>3} pts | len {entry['length']:>2} | {date_short}"
+                text = self.small_font.render(line, True, TEXT_COLOR)
+                self.screen.blit(text, (90, 150 + (idx - 1) * 42))
+        hint = self.small_font.render(self.tr("return_hint"), True, (188, 197, 216))
+        self.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, 600)))
+
+    def draw_settings(self) -> None:
+        title = self.big_font.render(self.tr("settings_title"), True, ACCENT)
+        self.screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 180)))
+        current_lang = "Русский" if self.language == "ru" else "English"
+        lines = [
+            f"{self.tr('language')}: {current_lang}",
+            self.tr("back"),
+        ]
+        for idx, line in enumerate(lines):
+            color = ACCENT if idx == self.settings_index else TEXT_COLOR
+            prefix = "▶ " if idx == self.settings_index else "  "
+            text = self.mid_font.render(prefix + line, True, color)
+            self.screen.blit(text, text.get_rect(center=(SCREEN_WIDTH // 2, 300 + idx * 56)))
+        help_text = self.small_font.render(self.tr("settings_help"), True, (188, 197, 216))
+        self.screen.blit(help_text, help_text.get_rect(center=(SCREEN_WIDTH // 2, 600)))
+
     def draw_game_over_overlay(self) -> None:
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 150))
         self.screen.blit(overlay, (0, 0))
 
-        game_over = self.big_font.render("Игра окончена", True, DANGER)
+        game_over = self.big_font.render(self.tr("game_over"), True, DANGER)
         reason = self.mid_font.render(self.game_over_reason, True, TEXT_COLOR)
-        score_line = self.mid_font.render(f"Ваш счет: {self.score}", True, TEXT_COLOR)
-        hint = self.small_font.render("R/Enter — заново, M — меню", True, TEXT_COLOR)
+        score_line = self.mid_font.render(f"{self.tr('your_score')}: {self.score}", True, TEXT_COLOR)
+        hint = self.small_font.render(self.tr("overlay_hint"), True, TEXT_COLOR)
 
         self.screen.blit(game_over, game_over.get_rect(center=(SCREEN_WIDTH // 2, 220)))
         self.screen.blit(reason, reason.get_rect(center=(SCREEN_WIDTH // 2, 280)))
